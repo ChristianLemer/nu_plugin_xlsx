@@ -1346,7 +1346,7 @@ dependencies = [
 
 [[package]]
 name = "nu_plugin_xlsx"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "calamine",
  "chrono",
