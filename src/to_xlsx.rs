@@ -257,8 +257,10 @@ fn write_cell(
             worksheet.write_boolean(row, col, *val).map_err(map_err)?;
         }
         Value::Date { val, .. } => {
+            // An Excel cell has no time zone: drop the offset, keep the wall-clock time.
+            // Converting to UTC first would change the hour (SPEC.md, type mapping).
             worksheet
-                .write_datetime_with_format(row, col, val.naive_utc(), date_format)
+                .write_datetime_with_format(row, col, val.naive_local(), date_format)
                 .map_err(map_err)?;
         }
         Value::Duration { val, .. } => {
@@ -667,6 +669,56 @@ mod tests {
         assert!(
             matches!(cell, calamine::Data::DateTime(_) | calamine::Data::Float(_)),
             "Expected DateTime or Float (Excel serial date), got {cell:?}",
+        );
+    }
+
+    #[test]
+    fn date_keeps_the_wall_clock_of_its_own_offset() {
+        use chrono::{FixedOffset, TimeZone};
+
+        // 14:00 at UTC+8 is 06:00 UTC. An Excel cell has no time zone, so the offset
+        // is dropped and the cell reads 14:00: the time Nushell displays for the value,
+        // and the one `from xlsx` hands back when it reads the cell as local time.
+        let wall_clock = chrono::NaiveDate::from_ymd_opt(2026, 12, 11)
+            .expect("valid date")
+            .and_hms_opt(14, 0, 0)
+            .expect("valid time");
+        let dt = FixedOffset::east_opt(8 * 3600)
+            .expect("valid offset")
+            .from_local_datetime(&wall_clock)
+            .single()
+            .expect("unambiguous in a fixed offset");
+
+        let table = Value::list(
+            vec![Value::test_record(record! {
+                "dt" => Value::date(dt, span()),
+            })],
+            span(),
+        );
+
+        let sheets = vec![("Sheet1".to_string(), table)];
+        let bytes = write_workbook(&sheets, true, span()).expect("write_workbook failed");
+        let mut wb = read_xlsx(&bytes);
+
+        let range = wb.worksheet_range("Sheet1").expect("Failed to read sheet");
+        let rows: Vec<_> = range.rows().collect();
+
+        let calamine::Data::DateTime(cell) = &rows[1][0] else {
+            panic!("Expected an Excel date, got {:?}", rows[1][0]);
+        };
+
+        // An Excel date is a count of days since 1899-12-30, the time being the fraction.
+        let excel_epoch = chrono::NaiveDate::from_ymd_opt(1899, 12, 30)
+            .expect("valid date")
+            .and_hms_opt(0, 0, 0)
+            .expect("valid time");
+        #[allow(clippy::cast_precision_loss)]
+        let expected = (wall_clock - excel_epoch).num_seconds() as f64 / 86_400.0;
+        let half_a_second = 0.5 / 86_400.0;
+        assert!(
+            (cell.as_f64() - expected).abs() < half_a_second,
+            "cell holds serial {}, expected {expected} for {wall_clock}",
+            cell.as_f64(),
         );
     }
 

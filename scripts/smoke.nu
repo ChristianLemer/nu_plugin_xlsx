@@ -30,6 +30,14 @@ assert equal $row.b true
 assert equal ($row.d | describe) "datetime"
 assert equal ($row.d | format date "%Y-%m-%d") "2024-01-02"
 
+# A datetime keeps its wall-clock time whatever its offset, and a second pass does
+# not move it (#37). Compared as text: the offset that comes back is the reading
+# machine's, so the instant is not expected to survive.
+let clock = {|book| $book | get Sheet1.0.d | format date "%Y-%m-%d %H:%M:%S" }
+let once = ([[d]; [2026-12-11T14:00:00+08:00]] | to xlsx | from xlsx)
+assert equal (do $clock $once) "2026-12-11 14:00:00"
+assert equal (do $clock ($once | to xlsx | from xlsx)) "2026-12-11 14:00:00"
+
 # Wrong input is an error, not a workbook. The parser rejects a literal string
 # before runtime, so it goes through an `any` to reach the plugin.
 let bad: any = "not a table"

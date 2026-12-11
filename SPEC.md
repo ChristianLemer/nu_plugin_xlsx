@@ -203,11 +203,28 @@ merely change the spelling.
 | `int`                | Integer         |                                    |
 | `float`              | Float           |                                    |
 | `bool`               | Boolean         |                                    |
-| `date` / `datetime`  | Date            | Format: `yyyy-mm-dd hh:mm:ss`      |
+| `date` / `datetime`  | Date            | Format: `yyyy-mm-dd hh:mm:ss`, offset dropped |
 | `duration`           | Number          | Seconds as float                   |
 | `filesize`           | Number          | Bytes as integer                   |
 | `nothing` / `null`   | Empty cell      |                                    |
 | `list` / `record`    | String          | Expanded string representation     |
+
+**A datetime keeps its wall-clock time and loses its offset.** An Excel cell has no time
+zone, so `14:00+08:00` is written as `14:00`: the time Nushell displays for the value.
+Converting to UTC first, as releases up to 0.3.3 did, changed the hour on every `open` →
+`save`, because Nushell's `from xlsx` reads a cell as local time
+([#37](https://github.com/ChristianLemer/nu_plugin_xlsx/issues/37)). Converting to the
+machine's zone instead would make the file depend on where it was written, and would still
+shift some dates: `from xlsx` applies the local offset at the Unix epoch, not the one at the
+cell's date, so every date whose local offset differs from the 1970 one would move — summer
+dates in Brussels, winter dates in London.
+
+What round-trips is therefore the wall-clock time, not the instant: `to xlsx | from xlsx`
+hands back the same hour under the reading machine's epoch offset, whatever offset the value
+carried. For the same reason, a column whose values carry different offsets is written on
+different clocks, and Excel compares those cells as if they shared one. To put a column on
+one clock, or to write the wall-clock time of another zone, convert in the pipeline with
+`date to-timezone`.
 
 ## Command: `from xlsx` (conditional)
 
@@ -268,7 +285,7 @@ metadata; see [Nushell version compatibility](#nushell-version-compatibility).
 1. **Idiomatic Nushell.** Follow the conventions of `to csv`, `to json`, `from xlsx`. Emit binary, accept pipeline input, use standard flags.
 2. **Correct by default.** Type mapping should just work without flags. A bare `ls | to xlsx | save files.xlsx` should produce a well-formatted spreadsheet.
 3. **Progressive formatting.** Zero-config output is good. Flags unlock better output. A future config-record system unlocks full `rust_xlsxwriter` power.
-4. **Symmetry.** `from xlsx` and `to xlsx` should be inverses: `data | to xlsx | from xlsx` should round-trip cleanly.
+4. **Symmetry.** `from xlsx` and `to xlsx` should be inverses: `data | to xlsx | from xlsx` should round-trip cleanly. For a datetime that means its wall-clock time, not its instant: see the type mapping.
 
 ## Implementation notes
 
